@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>FocusTube – Intentional YouTube Learning</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #161a22;
+      --text: #e6e6e6;
+      --muted: #9aa0aa;
+      --accent: #4f8cff;
+      --danger: #ff5c5c;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+
+    .app {
+      max-width: 900px;
+      width: 100%;
+      padding: 20px;
+      display: grid;
+      gap: 16px;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      margin: 0;
+    }
+
+    h2 {
+      font-size: 1rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    input {
+      flex: 1;
+      padding: 12px;
+      border-radius: 6px;
+      border: none;
+      background: var(--panel);
+      color: var(--text);
+    }
+
+    button {
+      padding: 10px 14px;
+      border: none;
+      border-radius: 6px;
+      background: var(--accent);
+      color: white;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      background: #2a2f3a;
+    }
+
+    button.danger {
+      background: var(--danger);
+    }
+
+    .player-wrapper {
+      background: black;
+      border-radius: 10px;
+      overflow: hidden;
+      aspect-ratio: 16 / 9;
+    }
+
+    #player {
+      width: 100%;
+      height: 100%;
+    }
+
+    .panel {
+      background: var(--panel);
+      border-radius: 10px;
+      padding: 12px;
+    }
+
+    .playlist {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1c2130;
+      padding: 10px;
+      border-radius: 6px;
+      margin-bottom: 6px;
+    }
+
+    .queue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px;
+      border-radius: 6px;
+      margin-bottom: 4px;
+      background: #1c2130;
+    }
+
+    .queue-item.playing {
+      outline: 1px solid var(--accent);
+    }
+
+    .queue-item span {
+      font-size: 0.9rem;
+      color: var(--muted);
+      max-width: 70%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 12px;
+    }
+
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <h1>🎯 FocusTube</h1>
+
+    <!-- Manual Input -->
+    <div class="input-row">
+      <input id="urlInput" placeholder="Paste YouTube URL and press Enter" />
+      <button id="addBtn">Add</button>
+    </div>
+
+    <!-- Player -->
+    <div class="player-wrapper">
+      <div id="player"></div>
+    </div>
+
+    <!-- Default Playlists -->
+    <div class="panel">
+      <h2>Default Playlists</h2>
+      <div id="defaultPlaylists"></div>
+    </div>
+
+    <!-- Queue -->
+    <div class="panel">
+      <h2>Queue</h2>
+      <div id="queueList"></div>
+    </div>
+
+    <div class="footer">
+      Intentional watching • No recommendations • No autoplay loops
+    </div>
+  </div>
+
+  <script src="https://www.youtube.com/iframe_api"></script>
+
+  <script>
+    const STORAGE_KEY = "focustube_state";
+
+    const DEFAULT_PLAYLISTS = {
+      "Section 1": [
+        "https://www.youtube.com/watch?v=JytGRfZ0KVQ",
+        "https://www.youtube.com/watch?v=1ucjRAnGSMo",
+        "https://www.youtube.com/watch?v=noqN-su1X6c",
+        "https://www.youtube.com/watch?v=d8KtA9_1ibg"
+      ]
+    };
+
+    let player;
+    let state = {
+      queue: [],
+      currentIndex: 0
+    };
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function loadState() {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) state = JSON.parse(saved);
+    }
+
+    function extractVideoId(url) {
+      const match = url.match(/(?:v=|youtu\.be\/)([^&?/]+)/);
+      return match ? match[1] : null;
+    }
+
+    function renderDefaultPlaylists() {
+      const container = document.getElementById("defaultPlaylists");
+      container.innerHTML = "";
+
+      Object.entries(DEFAULT_PLAYLISTS).forEach(([name, urls]) => {
+        const div = document.createElement("div");
+        div.className = "playlist";
+
+        div.innerHTML = `
+          <span>${name} (${urls.length} videos)</span>
+          <button class="secondary">Add to Queue</button>
+        `;
+
+        div.querySelector("button").onclick = () => {
+          urls.forEach(url => {
+            const id = extractVideoId(url);
+            if (id) state.queue.push(id);
+          });
+          saveState();
+          renderQueue();
+          if (state.queue.length === urls.length) playCurrent();
+        };
+
+        container.appendChild(div);
+      });
+    }
+
+    function renderQueue() {
+      const list = document.getElementById("queueList");
+      list.innerHTML = "";
+
+      if (!state.queue.length) {
+        list.innerHTML = `<div class="empty">Queue is empty</div>`;
+        return;
+      }
+
+      state.queue.forEach((id, index) => {
+        const item = document.createElement("div");
+        item.className = "queue-item";
+        if (index === state.currentIndex) item.classList.add("playing");
+
+        item.innerHTML = `
+          <span>${id}</span>
+          <button class="danger">✕</button>
+        `;
+
+        item.querySelector("button").onclick = () => {
+          state.queue.splice(index, 1);
+          if (index <= state.currentIndex && state.currentIndex > 0) {
+            state.currentIndex--;
+          }
+          saveState();
+          renderQueue();
+        };
+
+        list.appendChild(item);
+      });
+    }
+
+    function playCurrent() {
+      if (!state.queue[state.currentIndex]) {
+        player.stopVideo();
+        alert("🎉 Playlist finished");
+        return;
+      }
+      player.loadVideoById(state.queue[state.currentIndex]);
+      saveState();
+      renderQueue();
+    }
+
+    function onPlayerStateChange(event) {
+      if (event.data === YT.PlayerState.ENDED) {
+        state.currentIndex++;
+        playCurrent();
+      }
+    }
+
+    function onYouTubeIframeAPIReady() {
+      loadState();
+      player = new YT.Player("player", {
+        playerVars: { rel: 0, modestbranding: 1 },
+        events: {
+          onReady: () => state.queue.length && playCurrent(),
+          onStateChange: onPlayerStateChange
+        }
+      });
+      renderDefaultPlaylists();
+      renderQueue();
+    }
+
+    document.getElementById("addBtn").onclick = addVideo;
+    document.getElementById("urlInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") addVideo();
+    });
+
+    function addVideo() {
+      const input = document.getElementById("urlInput");
+      const id = extractVideoId(input.value.trim());
+      if (!id) return alert("Invalid YouTube URL");
+      state.queue.push(id);
+      input.value = "";
+      saveState();
+      renderQueue();
+      if (state.queue.length === 1) playCurrent();
+    }
+  </script>
+</body>
+</html>
